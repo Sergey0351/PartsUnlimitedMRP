@@ -1,0 +1,11 @@
+name: Agent label test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  needs-docker:
+    runs-on: [self-hosted, docker]
+    steps:
+      - name: Run on agent with docker label
+        run: echo "Agent with label docker found"
