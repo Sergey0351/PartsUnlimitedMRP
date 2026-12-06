@@ -30,7 +30,7 @@ jobs:
 
       - name: Use HTTPS for Maven repositories and Gradle download
         run: |
-          find . -name "*.gradle" -exec sed -i 's#http://#https://#g' {} +
+          find . -name "*.gradle" -exec sed -i 's#http://#https://#g; s#mavenCentral()#maven { url "https://repo1.maven.org/maven2" }#g' {} +
           find . -name "gradle-wrapper.properties" -exec sed -i 's#http\\://#https://#g; s#http://#https://#g' {} +
 
       - name: Build and test
