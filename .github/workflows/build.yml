@@ -10,10 +10,6 @@ on:
 env:
   JAVA_VERSION: "8"
 
-permissions:
-  contents: read
-  checks: write        # нужно, чтобы публиковать результаты тестов
-
 jobs:
   build:
     name: ${{ matrix.name }}
@@ -47,16 +43,6 @@ jobs:
           chmod +x gradlew
           ./gradlew build
 
-      - name: Test report
-        if: success() || failure()     # показывать и когда тесты упали
-        uses: mikepenz/action-junit-report@v6
-        with:
-          report_paths: ${{ matrix.module }}/build/test-results/test/TEST-*.xml
-          check_name: Tests – ${{ matrix.name }}
-          job_summary: true            # таблица на странице Summary
-          detailed_summary: true       # список тестов, а не только итоговые цифры
-          include_passed: true         # показывать и прошедшие тесты
-
       - name: Upload build results
         if: always()
         uses: actions/upload-artifact@v4
@@ -68,3 +54,67 @@ jobs:
             ${{ matrix.module }}/build/test-results
           if-no-files-found: ignore
           retention-days: 7
+
+  report:
+    name: Итоги тестов
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      MODULES: Clients, OrderService, IntegrationService   # те же имена, что в matrix
+    steps:
+      - name: Скачать результаты
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: "*-build-results"
+          path: results
+
+      - name: Общая таблица тестов
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          modules = [m.strip() for m in os.environ["MODULES"].split(",") if m.strip()]
+          def esc(s): return str(s).replace("|", "\\|").replace("\n", " ")
+          summary, rows, fails = [], [], []
+          for m in modules:
+              files = sorted(glob.glob(f"results/{m}-build-results/**/TEST-*.xml", recursive=True))
+              if not files:
+                  summary.append((m, None)); continue
+              c = {"all": 0, "ok": 0, "fail": 0, "skip": 0, "time": 0.0}
+              for f in files:
+                  for tc in ET.parse(f).getroot().iter("testcase"):
+                      t = float(tc.get("time") or 0)
+                      err = tc.find("failure") if tc.find("failure") is not None else tc.find("error")
+                      if err is not None:
+                          st, k = "❌ Упал", "fail"
+                          msg = (err.get("message") or err.text or "").strip().splitlines()
+                          fails.append(f"- **{m}** · {tc.get('classname')}.{tc.get('name')} — {esc(msg[0][:200]) if msg else 'без сообщения'}")
+                      elif tc.find("skipped") is not None:
+                          st, k = "⏭️ Пропущен", "skip"
+                      else:
+                          st, k = "✅ Прошёл", "ok"
+                      c[k] += 1; c["all"] += 1; c["time"] += t
+                      rows.append((m, tc.get("classname", ""), tc.get("name", ""), st, t))
+              summary.append((m, c))
+          tot = {k: sum(c[k] for _, c in summary if c) for k in ("all", "ok", "fail", "skip", "time")}
+          icon = "❌" if tot["fail"] else ("⚠️" if any(c is None for _, c in summary) else "✅")
+          out = [f"## {icon} Результаты тестов", "",
+                 "| Модуль | Всего | ✅ Прошло | ❌ Упало | ⏭️ Пропущено | ⏱️ Время |",
+                 "|---|---|---|---|---|---|"]
+          for m, c in summary:
+              if c is None:
+                  out.append(f"| {m} | ⚠️ отчётов нет | – | – | – | – |")
+              else:
+                  out.append(f"| {m} | {c['all']} | {c['ok']} | {c['fail']} | {c['skip']} | {c['time']:.1f} с |")
+          out += [f"| **Итого** | **{tot['all']}** | **{tot['ok']}** | **{tot['fail']}** | **{tot['skip']}** | **{tot['time']:.1f} с** |", ""]
+          if fails:
+              out += ["### Упавшие тесты", *fails, ""]
+          if rows:
+              out += ["<details><summary>Все тесты</summary>", "",
+                      "| Модуль | Класс | Тест | Результат | Время |", "|---|---|---|---|---|"]
+              out += [f"| {m} | {esc(c)} | {esc(n)} | {s} | {t:.2f} с |" for m, c, n, s, t in rows]
+              out += ["", "</details>"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write("\n".join(out) + "\n")
+          PY
