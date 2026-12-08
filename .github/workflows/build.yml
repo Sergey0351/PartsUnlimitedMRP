@@ -10,16 +10,24 @@ on:
 env:
   JAVA_VERSION: "8"
 
+permissions:
+  contents: read
+  checks: write        # нужно, чтобы публиковать результаты тестов
+
 jobs:
   build:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        module:
-          - src/Clients
-          - src/Backend/OrderService
-          - src/Backend/IntegrationService
+        include:
+          - name: Clients
+            module: src/Clients
+          - name: OrderService
+            module: src/Backend/OrderService
+          - name: IntegrationService
+            module: src/Backend/IntegrationService
     steps:
       - uses: actions/checkout@v4
 
@@ -39,11 +47,21 @@ jobs:
           chmod +x gradlew
           ./gradlew build
 
+      - name: Test report
+        if: success() || failure()     # показывать и когда тесты упали
+        uses: mikepenz/action-junit-report@v6
+        with:
+          report_paths: ${{ matrix.module }}/build/test-results/test/TEST-*.xml
+          check_name: Tests – ${{ matrix.name }}
+          job_summary: true            # таблица на странице Summary
+          detailed_summary: true       # список тестов, а не только итоговые цифры
+          include_passed: true         # показывать и прошедшие тесты
+
       - name: Upload build results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-${{ strategy.job-index }}
+          name: ${{ matrix.name }}-build-results
           path: |
             ${{ matrix.module }}/build/libs
             ${{ matrix.module }}/build/reports
